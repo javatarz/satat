@@ -1,6 +1,6 @@
 # Harness evaluation for a restart of `main`
 
-Status: **research, 2026-12-07, Zeroshot added 2026-12-08. No decision yet.** Input for the owner, who will record the outcome in an ADR.
+Status: **research, 2026-12-07, Zeroshot added and run on 2026-12-08. No decision yet.** Input for the owner, who will record the outcome in an ADR.
 
 This document records the tools we tested or read as a base for restarting `main`, the versions, and why each one does not meet Satat's credential rules as shipped. It adds to [agent-platform-options.md](agent-platform-options.md) from October, which covers OpenHands, Multica, Coder, and others.
 
@@ -24,18 +24,18 @@ A tool that runs the issue to draft PR workflow so that Satat does not build its
 | Kelos | v0.66.0 | Ran it on k3d | Stages pass only text, so commits do not move between pods. No network policy. A spawner starts a single Task, so it can't start a pipeline. No backlog view |
 | GitSeed | v0.1.2 (docs read) | Docs only | No Pi. Fixed 5-stage flow that ends in a merge. The subscription sign-in sits in the agent container. One maintainer, 1 month old |
 | Superplane | v1.1.0 (docs read) | Docs only | Kubernetes install needs an Enterprise licence. Superplane picks the agent. No Pi, no Claude subscription, no custom gateway URL |
-| Zeroshot | v17.6.2 (docs read) | Docs only | Closest on credentials: each node declares its own, and the engine does the push. All runs share 1 long-running target container. No issue polling or backlog view. `amd64` image only |
+| Zeroshot | v17.6.2 | Ran its local mode in 1 container per run. Docs only for targets and its own push | All nodes run as 1 user, so keys stay apart only if they are passed in 1 specific way. It does not commit. No network limits. No issue polling or backlog view. `amd64` target image only |
 
 3 tools get close to "push key only in the push step":
 
 - **GitSeed** ships it, fixed in the product.
-- **Zeroshot** documents it as configuration. Each node gets only the credentials it declares, and the engine does the push. All nodes run in 1 container, separated by user ID. We have not run it.
+- **Zeroshot** documents it as configuration. Each node gets only the credentials it declares, and the engine does the push. We ran it without its push, in 1 container per run, with Satat's pusher outside. Each agent's environment held only its own key, but all nodes run as 1 user, so the way keys are passed in decides whether an agent can read the others.
 - **Kelos** makes it possible, because each stage is its own pod. Satat has to build the hand-off and the guards around it.
 
 ## Test setup
 
-- Run on 2026-12-07 on the owner's laptop: colima profile `default` (aarch64, 4 CPU, 6 GiB), Docker runtime.
-- Every credential in the mock and Kelos spikes was a dummy. The first KiroCrew spike used the owner's Claude sign-in, entered by the owner inside the container.
+- Run on 2026-12-07 on the owner's laptop: colima profile `default` (aarch64, 4 CPU, 6 GiB), Docker runtime. The Zeroshot spike ran there on 2026-12-08.
+- Every credential in the mock, Kelos, and Zeroshot spikes was a dummy. The first KiroCrew spike used the owner's Claude sign-in, entered by the owner inside the container.
 - KiroCrew and Archon knowledge comes from their published docs and from running the product. We did not read KiroCrew source.
 - The spike files lived in `docs/scratch/` (gitignored, not committed).
 
@@ -156,32 +156,79 @@ Why it does not fit:
 
 ## Zeroshot v17.6.2
 
-`the-open-engine/zeroshot`, MIT, written in Rust. 2,332 stars and 26 contributors on 2026-12-08. We read the README and the docs for targets, runtimes and connections, the runtime plan, forge delivery, harness adapters, the Docker target image, and the Helm chart. We did not run it.
+`the-open-engine/zeroshot`, MIT, written in Rust. 2,332 stars and 26 contributors on 2026-12-08. We read the README and the docs for targets, runtimes and connections, the runtime plan, forge delivery, harness adapters, the Docker target image, and the Helm chart. On 2026-12-08 we ran its local mode in a container. We did not run its targets or its own push.
 
 Zeroshot runs a graph of nodes that the engine enforces. A node is an agent step, a judge, a script, a human request, or a delivery step. A separate runtime plan gives each node its agent, provider, model, and credentials.
 
-What fits, according to its docs:
+### The design we tested
 
-- **Per-node credentials.** Each node names its connections, and "Agents receive only the connection fields their own bindings declare". Runtime files hold names, and the values come from a connection store.
-- **The engine pushes.** Delivery is its own node with its own connection (`GH_TOKEN`). The README says the worker never opens the PR.
-- **A gateway provider.** `provider: "gateway"` takes `GATEWAY_BASE_URL` and `GATEWAY_API_KEY`, for Claude Code, Pi, and OpenCode. This matches a LiteLLM key per run (ADR 0034).
-- **Agent and model per node.** Claude Code and Pi are core adapters. OpenCode is a contributed adapter.
-- **Self-hosted targets.** A Docker image and a Helm chart, with a browser UI for run history. There is no account and no telemetry.
-- **A Python SDK and a JSON-RPC API,** which an eval runner could drive.
+The owner accepted 1 container per run in place of 1 container per step, as long as no agent can reach a credential it does not need. ADR 0025 stays as it is: the run container never holds a GitHub token.
 
-Why it does not fit as shipped:
+- Satat clones the repo into the run container and leaves no token behind.
+- Zeroshot runs the graph in local mode inside that container, with no delivery node.
+- Satat's pusher, outside the container, takes the commits.
 
-- **No container per run or per step.** A target is 1 long-running server. It starts as root and runs agents under separate user IDs in the same container. The engine that holds the push token runs there too. Setup scripts run as root and change the target for every later run.
-- **1 pod on Kubernetes.** The Helm chart deploys a single target. Replacing the pod marks active runs as lost.
-- **`amd64` only.** The published image is `linux/amd64`, and the laptop's colima profile is `aarch64`.
-- **Direct targets have no authentication.** Any workload that can reach the port can submit runs.
-- **No intake.** A run takes 1 issue URL through `--task-from`. Queues and issue-comment triggers are on the paid Platform. The UI shows runs and has no view of issues that are not picked up.
-- **OpenCode is not in the default target image.** Contributed adapters are off there, so we would build our own image.
-- **Script steps are local only.** Named targets reject them.
+The image was `node:22-bookworm-slim` on arm64 with git and the Zeroshot release binary `zeroshot-v17.6.2-aarch64-unknown-linux-musl` (checksum verified). The agents were Claude Code 2.1.337, Pi 1.8.0 (`@earendil-works/pi-coding-agent`), and OpenCode v2.4.5. A mock gateway scripted every model reply, so the results show plumbing and credential scope. No real model answered.
 
-Not checked in the docs: whether a GitHub PR can be opened as a draft, and whether agent network access can be limited.
+### What worked
 
-Zeroshot covers what Kelos lacks (the hand-off between steps and a push outside the agent) and lacks what Kelos gives (a pod per step). A spike would test whether an agent node can read the push token or another node's key inside the target, and whether 1 target container per run is practical.
+- **Runs unprivileged on arm64.** The binary ran as a non-root user with `--cap-drop ALL` and `no-new-privileges`. There is no resident daemon: a controller process starts per run and exits with it.
+- **Fast start.** 0.17 to 0.25 seconds from `docker run` to the first node starting (3 runs). About 140 MiB for the container during a Claude Code node.
+- **A run with no GitHub.** A custom graph with an agent node and a script check ran from a JSON task (`--input`), with no token and no route to GitHub. A custom graph without a `git_delivery` node has no delivery.
+- **A result a caller can read.** Exit code 0 on success and 1 on a failed graph. The output is NDJSON, and the last line carries the phase, a `terminalResult` with status and reason, and token usage. `zeroshot status <id>` returns the same JSON.
+- **All 3 agents reach the gateway** with `provider: "gateway"`. Claude Code sends `POST /v1/messages?beta=true`. Pi and OpenCode send Anthropic messages, OpenAI responses, or OpenAI chat completions, depending on `GATEWAY_API`.
+- **OpenCode needs no build flag.** The release binary has the contributed adapters on.
+- **Each agent's environment holds only its own key.** A worker bound to 1 key and a judge bound to another each saw only their own. A token bound to no agent node was in neither environment.
+- **An internal network is enough for a run.** Every run worked on a Docker network that reaches only the gateway.
+
+### Credential scope inside 1 container
+
+All nodes and the controller ran as the same user (UID 10001). Zeroshot's separate user IDs belong to its Docker and Kubernetes targets, which start as root, and we saw none in local mode. So the files and processes of that user are open to any agent with a shell. We tested 3 ways of passing keys in, and each agent ran a script that searched its environment, `/proc`, and the disk:
+
+| Key passing route | Could an agent read a key not bound to it? |
+|---|---|
+| Stored with `zeroshot connection set` | Yes. `~/.local/state/zeroshot/connections.json` holds every value in plain text, readable by the same user |
+| In the environment of a foreground `zeroshot run` | Yes. `/proc/<pid>/environ` of the `zeroshot run` process and of PID 1 held every value |
+| `docker exec -e` on `zeroshot run --detach`, with no store | No, by the routes tested |
+
+The third way is the only one that kept keys apart, and it holds because of 2 things outside Zeroshot. The process that carried the values exits after it starts the run, and the kernel refused reads of other processes' memory (`yama.ptrace_scope=1`). We did not test a kernel with that setting off. We also did not test an agent calling the `zeroshot` CLI or the controller's socket to steer or stop its own run.
+
+In this design the GitHub token is never in the container, so what this protects is each node's gateway key. If every node of a run uses the same per-run key, the gap goes away.
+
+### Why it does not fit as shipped
+
+- **Zeroshot does not commit.** With no delivery node the agent's edits stay uncommitted. In the spike a script node made the commit, and `git bundle` plus `docker cp` moved it out. Satat would own that step, with Git hooks off, and the pusher must treat the bundle as untrusted.
+- **No per-node isolation in local mode.** See the table above. Nodes that must be kept apart need separate containers.
+- **No network limits.** The docs say agents "can also reach whatever their own tools reach". Satat supplies the network.
+- **Extra model calls by default.** Active Memory started 4 extra agent calls after a run. It can be turned off in the runtime config.
+- **A fixed final message.** An agent step must end with `{"response": ...}`, and a verifier with a `response` object holding `output`, `signals`, and `diagnostic`. A real model has to produce that through the gateway. Untested.
+- **Agent versions.** Zeroshot needs OpenCode 2.4.0 or later, which npm does not carry (`opencode-ai` is at 1.19.6), so it comes from OpenCode's GitHub releases. Pi must be 1.4.0 or later, from the `@earendil-works` package. The gateway URL prefix differs by agent and mode.
+- **No intake.** A run takes a task file or 1 issue URL. Queues and issue-comment triggers are on the paid Platform. The UI shows runs and has no view of issues that are not picked up.
+- **Image size.** 1.88 GB with all 3 agents. Zeroshot is 59 MB of it.
+
+From the docs, about the parts we did not run:
+
+- **Targets.** A target is 1 long-running server that starts as root and runs agents under separate user IDs. The published image is `linux/amd64` only. Direct targets have no authentication. The Helm chart deploys a single pod, and replacing it marks active runs as lost. Script steps are local only. Local mode in 1 container per run does not use a target.
+- **Its own push.** Delivery is a node with its own connection (`GH_TOKEN`), and the README says the worker never opens the PR. Not tested, at the owner's choice.
+
+### What Satat would still build on Zeroshot
+
+1. **The run image and entrypoint,** for arm64 and amd64, with pinned agent versions, a clone that leaves no token, Active Memory off, and checkpoints off.
+2. **The commit and export step,** and the pusher that takes the bundle (ADR 0025).
+3. **Key passing** as in the third row of the table, with a gateway key per run.
+4. **The network:** an internal network that reaches only the gateway.
+5. **The Go side:** start a run, read the exit code and the last NDJSON line, enforce timeouts, stop a run, collect logs.
+6. **Gateway checks with LiteLLM and a real model:** Claude Code's streaming with tools, its `HEAD /api/hello` probe, the Pi and OpenCode modes, and the final message format.
+7. **The graph and runtime plan** for the issue to draft PR flow.
+8. **Intake and the ticket view,** which Zeroshot does not have.
+
+### Not tested
+
+- A real model, LiteLLM as the gateway, and tool use through Pi.
+- The built-in templates, `git_delivery`, `zeroshot target serve`, the JSON-RPC API, the Python SDK, and resuming a run.
+- Hooks or Git config planted in the workspace and run by the commit step.
+- A read-only root filesystem, and x86.
+- What the agents contact when the network is open.
 
 ## Not assessed
 
@@ -190,9 +237,9 @@ Zeroshot covers what Kelos lacks (the hand-off between steps and a push outside 
 
 ## Options for the owner
 
-- **Kelos as the launcher layer** under a thin Satat controller and push step. It replaces the launcher and the agent images. The 6 items above remain, and most of them match what v0.2 `main` already has or had designed.
+- **Kelos as the launcher layer** under a thin Satat controller and push step. It replaces the launcher and the agent images. The 6 Kelos items remain, and most of them match what v0.2 `main` already has or had designed.
 - **Keep v0.2 `main`** and borrow GitSeed's `finalize` design for the push step and Kelos's agent image interface.
-- **Spike Zeroshot** before choosing. If its user ID isolation holds, 1 Zeroshot target per run in a container or a Kubernetes Job covers the workflow, the per-node keys, and the push.
+- **Zeroshot as the engine inside 1 container per run,** with Satat's pusher outside. It replaces the step runner and the agent wiring. The 8 Zeroshot items remain. ADR 0026 would change from a container per step to a container per run, and ADR 0025 stays. The next check is a run with a real model through LiteLLM.
 - **Fork GitSeed.** Not recommended, because of its age and its fixed flow.
 
 ## Sources
