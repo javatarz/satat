@@ -1,6 +1,6 @@
 # Harness evaluation for a restart of `main`
 
-Status: **research, 2026-12-07. No decision yet.** Input for the owner, who will record the outcome in an ADR.
+Status: **research, 2026-12-07, Zeroshot added 2026-12-08. No decision yet.** Input for the owner, who will record the outcome in an ADR.
 
 This document records the tools we tested or read as a base for restarting `main`, the versions, and why each one does not meet Satat's credential rules as shipped. It adds to [agent-platform-options.md](agent-platform-options.md) from October, which covers OpenHands, Multica, Coder, and others.
 
@@ -24,8 +24,13 @@ A tool that runs the issue to draft PR workflow so that Satat does not build its
 | Kelos | v0.66.0 | Ran it on k3d | Stages pass only text, so commits do not move between pods. No network policy. A spawner starts a single Task, so it can't start a pipeline. No backlog view |
 | GitSeed | v0.1.2 (docs read) | Docs only | No Pi. Fixed 5-stage flow that ends in a merge. The subscription sign-in sits in the agent container. One maintainer, 1 month old |
 | Superplane | v1.1.0 (docs read) | Docs only | Kubernetes install needs an Enterprise licence. Superplane picks the agent. No Pi, no Claude subscription, no custom gateway URL |
+| Zeroshot | v17.6.2 (docs read) | Docs only | Closest on credentials: each node declares its own, and the engine does the push. All runs share 1 long-running target container. No issue polling or backlog view. `amd64` image only |
 
-No tool we checked ships "push key only in the push step" as configuration, except GitSeed, where it is fixed in the product. On Kelos it is possible because each stage is its own pod, but Satat has to build the hand-off and the guards around it.
+3 tools get close to "push key only in the push step":
+
+- **GitSeed** ships it, fixed in the product.
+- **Zeroshot** documents it as configuration. Each node gets only the credentials it declares, and the engine does the push. All nodes run in 1 container, separated by user ID. We have not run it.
+- **Kelos** makes it possible, because each stage is its own pod. Satat has to build the hand-off and the guards around it.
 
 ## Test setup
 
@@ -148,6 +153,35 @@ Why it does not fit:
 - **Model sources.** Superplane's own models, an Anthropic, OpenAI, or OpenRouter key, or ChatGPT subscriptions for Codex. The docs mention no Claude subscription and no custom gateway URL.
 - **Agents can push.** They get Read & Write access to repos and a built-in tool that opens pull requests. The docs we read do not say whether a Git token sits in the sandbox.
 
+## Zeroshot v17.6.2
+
+`the-open-engine/zeroshot`, MIT, written in Rust. 2,332 stars and 26 contributors on 2026-12-08. We read the README and the docs for targets, runtimes and connections, the runtime plan, forge delivery, harness adapters, the Docker target image, and the Helm chart. We did not run it.
+
+Zeroshot runs a graph of nodes that the engine enforces. A node is an agent step, a judge, a script, a human request, or a delivery step. A separate runtime plan gives each node its agent, provider, model, and credentials.
+
+What fits, according to its docs:
+
+- **Per-node credentials.** Each node names its connections, and "Agents receive only the connection fields their own bindings declare". Runtime files hold names, and the values come from a connection store.
+- **The engine pushes.** Delivery is its own node with its own connection (`GH_TOKEN`). The README says the worker never opens the PR.
+- **A gateway provider.** `provider: "gateway"` takes `GATEWAY_BASE_URL` and `GATEWAY_API_KEY`, for Claude Code, Pi, and OpenCode. This matches a LiteLLM key per run (ADR 0034).
+- **Agent and model per node.** Claude Code and Pi are core adapters. OpenCode is a contributed adapter.
+- **Self-hosted targets.** A Docker image and a Helm chart, with a browser UI for run history. There is no account and no telemetry.
+- **A Python SDK and a JSON-RPC API,** which an eval runner could drive.
+
+Why it does not fit as shipped:
+
+- **No container per run or per step.** A target is 1 long-running server. It starts as root and runs agents under separate user IDs in the same container. The engine that holds the push token runs there too. Setup scripts run as root and change the target for every later run.
+- **1 pod on Kubernetes.** The Helm chart deploys a single target. Replacing the pod marks active runs as lost.
+- **`amd64` only.** The published image is `linux/amd64`, and the laptop's colima profile is `aarch64`.
+- **Direct targets have no authentication.** Any workload that can reach the port can submit runs.
+- **No intake.** A run takes 1 issue URL through `--task-from`. Queues and issue-comment triggers are on the paid Platform. The UI shows runs and has no view of issues that are not picked up.
+- **OpenCode is not in the default target image.** Contributed adapters are off there, so we would build our own image.
+- **Script steps are local only.** Named targets reject them.
+
+Not checked in the docs: whether a GitHub PR can be opened as a draft, and whether agent network access can be limited.
+
+Zeroshot covers what Kelos lacks (the hand-off between steps and a push outside the agent) and lacks what Kelos gives (a pod per step). A spike would test whether an agent node can read the push token or another node's key inside the target, and whether 1 target container per run is practical.
+
 ## Not assessed
 
 - **Kandev** (`kdlbs/kandev`, AGPL-3.0, v0.107.0). It lists Claude Code, OpenCode, and Pi as agents. Its executors include Docker and Kubernetes. We did not read its credential or intake docs.
@@ -157,6 +191,7 @@ Why it does not fit:
 
 - **Kelos as the launcher layer** under a thin Satat controller and push step. It replaces the launcher and the agent images. The 6 items above remain, and most of them match what v0.2 `main` already has or had designed.
 - **Keep v0.2 `main`** and borrow GitSeed's `finalize` design for the push step and Kelos's agent image interface.
+- **Spike Zeroshot** before choosing. If its user ID isolation holds, 1 Zeroshot target per run in a container or a Kubernetes Job covers the workflow, the per-node keys, and the push.
 - **Fork GitSeed.** Not recommended, because of its age and its fixed flow.
 
 ## Sources
@@ -166,3 +201,4 @@ Why it does not fit:
 - Kelos: <https://github.com/kelos-dev/kelos> (`docs/reference.md`, `docs/agent-image-interface.md`, `docs/integration.md`)
 - GitSeed: <https://github.com/gitseed-dev/gitseed> (`README.md`, `SECURITY.md`, `charts/gitseed/README.md`, `apps/runner/README.md`)
 - Superplane: <https://github.com/superplanehq/superplane> and <https://docs.superplane.com>
+- Zeroshot: <https://github.com/the-open-engine/zeroshot> (`README.md`, `docs/concepts/`, `docs/reference/runtime-plan.md`, `docs/guides/forge-delivery.md`, `docs/project/harness-adapters.md`, `docker/zeroshot-target/README.md`, `charts/zeroshot-target/README.md`)
