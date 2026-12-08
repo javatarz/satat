@@ -17,6 +17,7 @@ starting with [ADR 0021](../../adr/0021-adopt-platform-plumbing.md).
 | [payload-limits.md](payload-limits.md) | Measured size ceilings of the two worker-to-pusher handoff routes (a Hatchet task input and an HTTP `PUT`), GitHub's limits, the Git LFS refusal, a proposed bundle ceiling, and whether a Hatchet token can be scoped to one task. Feeds #156 |
 | [claude-gateway-proxy-spike.md](claude-gateway-proxy-spike.md) | The Claude CLI through LiteLLM on the subscription OAuth token: a virtual key for each agent run, the Claude token never in the lane, OpenBao Agent feeding LiteLLM, the `/anthropic` pass-through route, and which usage the calls draw from. Feeds ADR 0032 and ADR 0034 |
 | [llm-gateway-landscape.md](llm-gateway-landscape.md) | Open-source, self-hostable gateways that accept both OpenAI and Anthropic input, read from their docs and source but not run with Claude Code. Feeds ADR 0034 |
+| [harness-evaluation.md](harness-evaluation.md) | Tools tested or read as a base for restarting `main` (KiroCrew 0.14.3, Archon v0.18.0, Kelos v0.66.0, GitSeed v0.1.2, Superplane v1.1.0, Zeroshot v17.6.2), with versions, what worked, and why each does not meet the per-step credential rules as shipped. No decision yet |
 | [notes/](notes/) | Raw per-topic research with full citations, used as input to the files above. Notes may describe options that were later rejected |
 
 The current architecture is kept in the onboarding guide
